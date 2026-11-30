@@ -12,12 +12,7 @@
 - [1. Servidor Web — Ubuntu Server (USED)](doc/USED-ServidorWeb.md)
 - [2. Cliente de Desarrollo — Windows 11 (W11ED)](doc/W11ED-ClienteDesarrollo.md)
 - [3. Entorno de Explotación — Plesk](doc/PLESK-EntornoExplotacion.md)
-
-## Git y GitHub
-
-- [4. Comandos Git](doc/MDCGIT-COMANDOS.md)
-- [5. Subir Proyecto a GitHub](doc/MDCGIT-REPOSITORIOS.md)
-- [6. Solución a añadir subproyecto sin mezclar repositorios en NetBeans](doc/MDCGIT-SUBPROYECTOS.md)
+- [4. Entorno de Desarrollo — Git y GitHub](doc/MDCGIT-EntornoDesarrollo.md)
 
 > **Moisés Alberto Domínguez Cruz**  
 > Curso: 2026/2027  

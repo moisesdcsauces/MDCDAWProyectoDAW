@@ -29,6 +29,12 @@
     - [5.4. Configuración HTTPS (Certificado SSL MDC)](#54-configuración-https-certificado-ssl-mdc)
     - [5.5. Redirección de HTTP a HTTPS](#55-redirección-de-http-a-https)
     - [5.6. Sitios Virtuales y DirectoryIndex](#56-sitios-virtuales-y-directoryindex)
+      - [5.6.1. Registro DNS (tipo A)](#561-registro-dns-tipo-a)
+      - [5.6.2. Usuario enjaulado y permisos (`operadorMoises`)](#562-usuario-enjaulado-y-permisos-operadormoises)
+      - [5.6.3. Sitio virtual basado en nombre](#563-sitio-virtual-basado-en-nombre)
+      - [5.6.4. Activar el sitio](#564-activar-el-sitio)
+      - [5.6.5. Transferir la aplicación y comprobar](#565-transferir-la-aplicación-y-comprobar)
+      - [5.6.6. HTTPS y .htaccess del proyecto](#566-https-y-htaccess-del-proyecto)
     - [5.7. SFTP (Usuarios Enjaulados)](#57-sftp-usuarios-enjaulados)
       - [5.7.1. Copia de seguridad de sshd\_config](#571-copia-de-seguridad-de-sshd_config)
       - [5.7.2. Grupo sftpusers](#572-grupo-sftpusers)
@@ -166,6 +172,7 @@ Resumen de todas las cuentas que existen en `MDC-USED` y para qué se usa cada u
 | `miadmin2` | Sistema | `miadmin2` / `sudo`, `adm`, `cdrom`, `dip`, `plugdev`, `lxd` | `/home/miadmin2` | SSH | Administrador de respaldo. | 2.1 |
 | `operadorweb` | Sistema | `www-data` | `/var/www/html` | SSH / SFTP | Desarrollo y publicación del sitio principal. | 6.1 |
 | `enjaulado1` | Sistema | `www-data` / `sftpusers` | `/var/www/enjaulado1` (jaula) | Solo SFTP | Publica su web en `httpdocs`, sin salir de su jaula. | 5.7 |
+| `operadorMoises` | Sistema | `operadorMoises` | `/var/www/moisesmdcdwesproyectotema4` (jaula en `/var/www`) | Solo SFTP | Publica la aplicación del sitio virtual `moisesmdcdwesproyectotema4.moisesadomcru.local.ieslossauces.es`. | 5.6 |
 | `www-data` | Sistema (servicio) | `www-data` | `/var/www` | Sin login | Usuario con el que se ejecutan Apache2 y PHP-FPM. | 5 y 7 |
 | `root` (MariaDB) | Base de datos | — | — | `sudo mariadb` (*unix_socket*) | Administración local de MariaDB. | 8.2 |
 | `adminsql` | Base de datos | — | — | Remoto (`'%'`) y phpMyAdmin | Administrador de MariaDB con todos los privilegios. | 8.2 |
@@ -388,6 +395,204 @@ Reinicia y testea:
     sudo systemctl reload apache2
 
 ### 5.6. Sitios Virtuales y DirectoryIndex
+
+Un **sitio virtual basado en nombre** permite servir varias webs desde la misma IP: Apache mira el nombre que ha escrito el navegador (la cabecera `Host`) y elige el sitio cuyo `ServerName` coincide. En este apartado publicamos la aplicación del Tema 4 en el subdominio `moisesmdcdwesproyectotema4.moisesadomcru.local.ieslossauces.es`, con su propia carpeta y un usuario enjaulado (`operadorMoises`) que solo puede acceder a ella.
+
+Orden de los pasos:
+
+1.  Registro DNS (que el nombre apunte a la IP del servidor).
+2.  Usuario enjaulado y permisos.
+3.  Sitio virtual.
+4.  Activar el sitio.
+5.  Transferir la aplicación y comprobar.
+6.  HTTPS y .htaccess del proyecto.
+
+| Dato | Valor |
+|---|---|
+| Nombre del sitio | `moisesmdcdwesproyectotema4.moisesadomcru.local.ieslossauces.es` |
+| IP (máquina virtual) | `10.199.9.184` |
+| Jaula SFTP | `/var/www` |
+| Raíz web (`DocumentRoot`) | `/var/www/moisesmdcdwesproyectotema4` |
+| Usuario enjaulado | `operadorMoises` |
+| Fichero del sitio | `/etc/apache2/sites-available/mdcdwesproyectotema4.conf` |
+
+#### 5.6.1. Registro DNS (tipo A)
+
+Para que el nombre `moisesmdcdwesproyectotema4.moisesadomcru.local.ieslossauces.es` lleve a la máquina virtual, se añade un registro en el DNS de nuestro dominio desde **Plesk**:
+
+1.  En **Sitios web y dominios**, sobre el dominio `moisesadomcru.ieslossauces.es`, se entra en **Hosting y DNS** → **DNS**.
+2.  Se pulsa **Añadir registro** y se rellena:
+    *   **Tipo de registro:** `A` (asocia un nombre a una dirección IPv4).
+    *   **Nombre de dominio:** `moisesmdcdwesproyectotema4.moisesadomcru.local.ieslossauces.es`
+    *   **Dirección IP:** la de la máquina virtual, `10.199.9.184`.
+3.  Se pulsa **Aceptar** y después **Actualizar** para aplicar los cambios en el DNS.
+
+*La IP `10.199.9.184` es privada, así que el nombre solo lleva a la máquina virtual desde dentro de la red del instituto.*
+
+Si se trabaja fuera de esa red (por ejemplo en casa), se puede hacer lo mismo en el cliente Windows editando como administrador el fichero `C:\Windows\System32\drivers\etc\hosts` y añadiendo la línea con la IP de la máquina en casa (apartado 1.2, opción B):
+
+    192.168.1.100    moisesmdcdwesproyectotema4.moisesadomcru.local.ieslossauces.es
+
+Comprobamos desde el cliente (CMD) que el nombre se resuelve a la IP del servidor:
+
+    nslookup moisesmdcdwesproyectotema4.moisesadomcru.local.ieslossauces.es
+    ping moisesmdcdwesproyectotema4.moisesadomcru.local.ieslossauces.es
+
+#### 5.6.2. Usuario enjaulado y permisos (`operadorMoises`)
+
+El sitio se guarda en `/var/www/moisesmdcdwesproyectotema4` y el usuario `operadorMoises` escribe **directamente en esa carpeta** por SFTP, sin poder escribir en ninguna otra.
+
+SSH exige que la raíz de la jaula sea de `root` y que el usuario no pueda escribir en ella. Como el usuario tiene que escribir en la carpeta del proyecto, la jaula no puede ser esa carpeta: se usa como jaula `/var/www` (que ya es de `root`) y al conectarse el usuario empieza directamente en su carpeta.
+
+    /var/www/                              → raíz de la jaula (root, solo lectura para el usuario)
+    └── moisesmdcdwesproyectotema4/        → operadorMoises:www-data, el único sitio donde escribe
+
+Comprobamos que `/var/www` es de `root` y nadie más puede escribir en ella:
+
+    ls -ld /var/www
+
+Resultado esperado:
+
+    drwxr-xr-x 5 root root 4096 Nov 30 08:43 /var/www
+
+Creamos el usuario con la carpeta del proyecto como home. Se crea con su propio grupo (`operadorMoises`), **sin** meterlo en `www-data`: así no puede escribir en otras carpetas de `/var/www` que tienen permisos de escritura para ese grupo (como `/var/www/html`):
+
+    sudo useradd -m -d /var/www/moisesmdcdwesproyectotema4 -s /usr/sbin/nologin operadorMoises
+    sudo passwd operadorMoises
+
+La carpeta del proyecto es del usuario y del grupo `www-data`, para que Apache pueda leer lo que suba:
+
+    sudo chown operadorMoises:www-data -R /var/www/moisesmdcdwesproyectotema4
+    sudo chmod 2775 -R /var/www/moisesmdcdwesproyectotema4
+    ls -ld /var/www/moisesmdcdwesproyectotema4
+
+Resultado esperado:
+
+    drwxrwsr-x 2 operadorMoises www-data 4096 Nov 30 08:43 /var/www/moisesmdcdwesproyectotema4
+
+*El `2` de `2775` es el bit **setgid**: todo lo que suba el usuario hereda el grupo `www-data`.*
+
+Por último se añade su bloque en `sshd_config`. Va **antes** del bloque `Match Group sftpusers` del apartado [5.7](#57-sftp-usuarios-enjaulados), porque SSH aplica la primera regla que coincide:
+
+    sudo nano /etc/ssh/sshd_config
+
+    Match User operadorMoises
+    ChrootDirectory /var/www
+    ForceCommand internal-sftp -u 2 -d /moisesmdcdwesproyectotema4
+    AllowTcpForwarding no
+    PermitTunnel no
+    X11Forwarding no
+
+*   `ChrootDirectory /var/www`: encierra al usuario en `/var/www`, que es de `root`.
+*   `ForceCommand internal-sftp -u 2 -d /moisesmdcdwesproyectotema4`: solo puede usar SFTP, los ficheros que suba quedan con permisos `664` (umask `002`) y al conectarse empieza directamente en la carpeta del proyecto (`-d`).
+*   `AllowTcpForwarding no`, `PermitTunnel no`, `X11Forwarding no`: impiden usar la conexión para túneles o reenvío gráfico.
+
+Comprobamos la sintaxis y reiniciamos SSH:
+
+    sudo sshd -t
+    sudo systemctl restart ssh
+
+#### 5.6.3. Sitio virtual basado en nombre
+
+Los sitios se configuran en `/etc/apache2`:
+
+*   `sites-available/`: ficheros de configuración de todos los sitios.
+*   `sites-enabled/`: enlaces a los sitios activos (los crea `a2ensite`).
+
+Creamos el fichero del sitio como copia del sitio por defecto (`000-default.conf`) y lo editamos:
+
+    cd /etc/apache2/sites-available
+    sudo cp 000-default.conf mdcdwesproyectotema4.conf
+    sudo nano mdcdwesproyectotema4.conf
+
+Lo dejamos con el siguiente contenido:
+
+    <VirtualHost *:80>
+        ServerName moisesmdcdwesproyectotema4.moisesadomcru.local.ieslossauces.es
+        ServerAdmin webmaster@localhost
+        DocumentRoot /var/www/moisesmdcdwesproyectotema4
+
+        ErrorLog ${APACHE_LOG_DIR}/mdcdwesproyectotema4-error.log
+        CustomLog ${APACHE_LOG_DIR}/mdcdwesproyectotema4-access.log combined
+    </VirtualHost>
+
+**Explicación de las directivas:**
+*   `ServerName`: el nombre por el que responde este sitio. Es lo que lo hace un sitio **basado en nombre**.
+*   `DocumentRoot`: la carpeta del proyecto, la única en la que puede escribir el usuario enjaulado.
+*   No hace falta un bloque `<Directory>` en el sitio: la carpeta está dentro de `/var/www`, que ya tiene `AllowOverride All` en `apache2.conf` (apartado [5.3](#53-habilitar-htaccess-allowoverride)). Por eso funciona el `.htaccess` del proyecto, donde van el índice, el listado de carpetas y la redirección a HTTPS (apartado [5.6.6](#566-https-y-htaccess-del-proyecto)).
+*   `ErrorLog` / `CustomLog`: logs propios del sitio, separados de los del sitio por defecto.
+
+#### 5.6.4. Activar el sitio
+
+Activamos el sitio (crea el enlace en `sites-enabled`), comprobamos la sintaxis y recargamos Apache:
+
+    sudo a2ensite mdcdwesproyectotema4.conf
+    sudo apache2ctl configtest
+    sudo systemctl reload apache2
+
+Comprobamos que Apache reconoce el sitio:
+
+    sudo apache2ctl -S
+    ls -l /etc/apache2/sites-enabled
+
+#### 5.6.5. Transferir la aplicación y comprobar
+
+Con `operadorMoises` se sube la aplicación por SFTP (MobaXterm o `sftp` desde CMD) a la carpeta del proyecto (dentro de la sesión SFTP se ve como `/moisesmdcdwesproyectotema4` y es donde empieza al conectarse):
+
+    sftp operadorMoises@10.199.9.184
+
+*   **Aplicación:** se descomprime el ZIP de la release en el cliente y se sube el contenido a la carpeta del proyecto (el usuario enjaulado no tiene shell para descomprimir en el servidor).
+*   **Base de datos:** se crea con los scripts del proyecto desde phpMyAdmin (apartado [9](#9-phpmyadmin)) o con `adminsql`.
+*   **Configuración:** se revisa el fichero de conexión a la base de datos (`config/`) para que apunte a este servidor.
+
+Comprobamos desde el navegador del cliente:
+
+    http://moisesmdcdwesproyectotema4.moisesadomcru.local.ieslossauces.es
+
+Debe abrirse el índice del Tema 4. Si aparece la página por defecto de Apache, el nombre no coincide con el `ServerName` o el sitio no está activo (`sudo apache2ctl -S`).
+
+#### 5.6.6. HTTPS y .htaccess del proyecto
+
+Para que el sitio funcione por HTTPS se añade al mismo fichero `mdcdwesproyectotema4.conf` un `VirtualHost` en el puerto `443` con el certificado del apartado [5.4](#54-configuración-https-certificado-ssl-mdc):
+
+    <VirtualHost *:443>
+        ServerName moisesmdcdwesproyectotema4.moisesadomcru.local.ieslossauces.es
+        ServerAdmin webmaster@localhost
+        DocumentRoot /var/www/moisesmdcdwesproyectotema4
+
+        SSLEngine on
+        SSLCertificateFile /etc/ssl/certs/apache-selfsigned.crt
+        SSLCertificateKeyFile /etc/ssl/private/apache-selfsigned.key
+
+        ErrorLog ${APACHE_LOG_DIR}/mdcdwesproyectotema4-ssl-error.log
+        CustomLog ${APACHE_LOG_DIR}/mdcdwesproyectotema4-ssl-access.log combined
+    </VirtualHost>
+
+Comprobamos y recargamos:
+
+    sudo apache2ctl configtest
+    sudo systemctl reload apache2
+
+La redirección de HTTP a HTTPS, el índice y el listado de carpetas van en el `.htaccess` de la raíz del proyecto (`/var/www/moisesmdcdwesproyectotema4/.htaccess`), que sube el propio `operadorMoises` con la aplicación:
+
+    # Indice del proyecto
+    DirectoryIndex indexProyectoTema4.php
+
+    # Si se entra en una carpeta sin indice no se muestra el listado de archivos: da un error 403
+    Options -Indexes
+
+    # Redireccion de HTTP a HTTPS
+    RewriteEngine On
+    RewriteCond %{SERVER_PORT} 80
+    RewriteRule ^(.*)$ https://moisesmdcdwesproyectotema4.moisesadomcru.local.ieslossauces.es/$1 [R,L]
+
+*   `DirectoryIndex`: el fichero que se abre al entrar en el sitio sin indicar ninguno.
+*   `Options -Indexes`: si se entra en una carpeta sin índice no se muestra el listado de archivos (error 403).
+*   `RewriteEngine` / `RewriteCond` / `RewriteRule`: igual que en el apartado [5.5](#55-redirección-de-http-a-https), todas las peticiones que llegan por el puerto `80` se redirigen a la misma ruta por HTTPS.
+
+Desde el navegador, `http://moisesmdcdwesproyectotema4.moisesadomcru.local.ieslossauces.es` debe redirigir a `https://moisesmdcdwesproyectotema4.moisesadomcru.local.ieslossauces.es`.
+
+*El certificado es autofirmado y su `Common Name` es `mdc-used`, así que el navegador mostrará un aviso de seguridad que hay que aceptar. Para que el nombre coincida se puede generar otro certificado con el mismo comando del apartado 5.4 poniendo `moisesmdcdwesproyectotema4.moisesadomcru.local.ieslossauces.es` en el `Common Name`.*
 
 ### 5.7. SFTP (Usuarios Enjaulados)
 
