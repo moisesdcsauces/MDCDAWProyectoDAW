@@ -1,4 +1,4 @@
-# PLESK - Entorno de Explotación
+# USEE - Entorno de Explotación
 **MOISÉS ALBERTO DOMÍNGUEZ CRUZ**
 **IES LOS SAUCES - DAW2** (2026/2027)
 
@@ -7,7 +7,7 @@
 ---
 
 ## Índice
-- [PLESK - Entorno de Explotación](#plesk---entorno-de-explotación)
+- [USEE - Entorno de Explotación](#usee---entorno-de-explotación)
   - [Índice](#índice)
   - [1. Plesk](#1-plesk)
     - [1.1. Panel general](#11-panel-general)
