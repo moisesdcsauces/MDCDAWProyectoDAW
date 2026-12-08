@@ -42,6 +42,9 @@
       - [5.7.4. Permisos de la jaula y carpeta httpdocs](#574-permisos-de-la-jaula-y-carpeta-httpdocs)
       - [5.7.5. Configuración de sshd\_config](#575-configuración-de-sshd_config)
       - [5.7.6. Reinicio y comprobación](#576-reinicio-y-comprobación)
+    - [5.8. Módulos de Apache2](#58-módulos-de-apache2)
+      - [5.8.1. Instalación y activación](#581-instalación-y-activación)
+      - [5.8.2. Tabla de módulos de Apache2](#582-tabla-de-módulos-de-apache2)
   - [6. Cuenta de Desarrollo (Operador Web)](#6-cuenta-de-desarrollo-operador-web)
     - [6.1. Creación del Usuario y Permisos Web](#61-creación-del-usuario-y-permisos-web)
   - [7. Ejecución PHP con PHP-FPM](#7-ejecución-php-con-php-fpm)
@@ -54,6 +57,9 @@
       - [7.4.3. Activación en PHP-FPM y reinicio de servicios](#743-activación-en-php-fpm-y-reinicio-de-servicios)
       - [7.4.4. Comprobación](#744-comprobación)
       - [7.4.5. Cortafuegos y log de Xdebug](#745-cortafuegos-y-log-de-xdebug)
+    - [7.5. Extensiones de PHP-FPM](#75-extensiones-de-php-fpm)
+      - [7.5.1. Instalación](#751-instalación)
+      - [7.5.2. Tabla de extensiones de PHP-FPM](#752-tabla-de-extensiones-de-php-fpm)
   - [8. MariaDB (Servidor de Base de Datos)](#8-mariadb-servidor-de-base-de-datos)
     - [8.1. Instalación y Acceso Remoto](#81-instalación-y-acceso-remoto)
     - [8.2. Creación de Usuario Administrador](#82-creación-de-usuario-administrador)
@@ -690,6 +696,63 @@ Desde el cliente (CMD) nos conectamos con el usuario enjaulado:
 
 Dentro de la sesión, `pwd` debe mostrar `/` (la raíz de su jaula) y `ls` solo la carpeta `httpdocs`. Si intentamos `ssh enjaulado1@10.199.9.184`, la conexión se cierra porque no tiene permitida la shell.
 
+### 5.8. Módulos de Apache2
+
+Para que el servidor de desarrollo funcione igual que el de explotación, se activan en Apache2 los mismos módulos que tiene activados Plesk (**Herramientas y configuración** → **Módulos Apache**). Plesk usa el modo MPM **Event**, que es también el que usa Ubuntu con PHP-FPM.
+
+#### 5.8.1. Instalación y activación
+
+Algunos módulos no vienen con Apache2 y se instalan con su paquete:
+
+    sudo apt install libapache2-mod-fcgid libapache2-mod-passenger apache2-suexec-pristine -y
+
+Activamos todos los módulos de la tabla del apartado 5.8.2 (los que ya estén activos, `a2enmod` lo indica y no hace nada):
+
+    sudo a2enmod access_compat auth_basic authn_core authz_core autoindex cgid deflate dir fcgid filter headers include negotiation passenger proxy proxy_fcgi proxy_http proxy_wstunnel reqtimeout rewrite setenvif socache_shmcb suexec userdir
+
+Comprobamos que el modo MPM es `event`, la sintaxis, y reiniciamos Apache:
+
+    a2query -M
+    sudo apache2ctl configtest
+    sudo systemctl restart apache2
+
+Listamos los módulos cargados para compararlos con los de Plesk:
+
+    sudo apache2ctl -M | sort
+
+*Con el MPM `event`, `mod_cgi` no se puede usar (solo funciona con `prefork`): en su lugar se activa `cgid`, que hace lo mismo y es el que se carga en Ubuntu.*
+
+#### 5.8.2. Tabla de módulos de Apache2
+
+| Módulo | Función | Cómo se activa |
+|---|---|---|
+| `access_compat` | Permite las directivas antiguas de control de acceso (`Order`, `Allow`, `Deny`) de Apache 2.2. | Viene activado |
+| `auth_basic` | Autenticación HTTP básica (usuario y contraseña en la ventana del navegador). | Viene activado |
+| `authn_core` | Núcleo de la autenticación: permite crear proveedores de autenticación. | `a2enmod` |
+| `authz_core` | Núcleo de la autorización: directivas `Require`. | Viene activado |
+| `autoindex` | Genera el listado de archivos de una carpeta sin índice (se desactiva por proyecto con `Options -Indexes`). | Viene activado |
+| `cgi` / `cgid` | Ejecuta scripts CGI. Con MPM `event` se usa `cgid`. | `a2enmod` |
+| `deflate` | Comprime con gzip las respuestas (HTML, CSS, JS) para que la web cargue más rápido. | Viene activado |
+| `dir` | Índice de las carpetas con `DirectoryIndex`. | Viene activado |
+| `fcgid` | Ejecuta aplicaciones FastCGI (Plesk lo usa para PHP en modo FastCGI). | Paquete `libapache2-mod-fcgid` |
+| `filter` | Permite aplicar filtros al contenido de las respuestas (lo usa `deflate`). | Viene activado |
+| `headers` | Permite añadir, cambiar o quitar cabeceras HTTP (`Header set ...`). | `a2enmod` |
+| `include` | Server Side Includes (SSI): incluir ficheros dentro de páginas HTML. | `a2enmod` |
+| `negotiation` | Elige la versión de un recurso según el idioma o el tipo que acepta el navegador. | Viene activado |
+| `passenger` | Servidor de aplicaciones para Ruby, Node.js y Python. | Paquete `libapache2-mod-passenger` |
+| `proxy` | Base del proxy de Apache: reenviar peticiones a otro servidor. | `a2enmod` |
+| `proxy_fcgi` | Proxy FastCGI: es el que pasa las peticiones PHP a PHP-FPM (apartado 7.2). | `a2enmod` |
+| `proxy_http` | Proxy para HTTP y HTTPS. | `a2enmod` |
+| `proxy_wstunnel` | Proxy para WebSockets. | `a2enmod` |
+| `reqtimeout` | Pone límites de tiempo a las peticiones (protege de conexiones lentas). | Viene activado |
+| `rewrite` | Reescritura y redirección de URLs (redirección a HTTPS del apartado 5.5). | `a2enmod` |
+| `setenvif` | Crea variables de entorno según la petición (por ejemplo, pasar la cabecera `Authorization` a PHP-FPM). | Viene activado |
+| `socache_shmcb` | Caché de sesiones SSL en memoria compartida, para que HTTPS vaya más rápido. | `a2enmod` |
+| `suexec` | Ejecuta los scripts CGI con el usuario del sitio y no con `www-data`. | Paquete `apache2-suexec-pristine` |
+| `userdir` | Permite webs personales de cada usuario en `http://servidor/~usuario`. | `a2enmod` |
+
+*No se desactivan los módulos que Ubuntu trae activos y no aparecen en la lista de Plesk (como `mime`, `alias` o `env`): Plesk los tiene integrados y son necesarios para que Apache funcione.*
+
 ---
 
 ## 6. Cuenta de Desarrollo (Operador Web)
@@ -854,6 +917,67 @@ Accedemos a `https://10.199.9.184/xdebuginfo.php` y comprobamos que aparece **St
 
 *   `Connecting to configured address/port: ...` seguido de `Could not connect`: el Firewall de Windows está bloqueando el puerto `9003` o NetBeans no está escuchando.
 *   No aparece nada: la extensión no se ha cargado (revisar el apartado 7.4.4).
+
+### 7.5. Extensiones de PHP-FPM
+
+Igual que con Apache, se instalan en PHP-FPM las mismas extensiones que tiene activadas Plesk (**Herramientas y configuración** → **Configuración de PHP** → **8.5.13 Aplicación FPM** → **Extensiones**).
+
+#### 7.5.1. Instalación
+
+Muchas extensiones vienen ya con el paquete `php8.5-common` (`fileinfo`, `pdo`, `phar`, `posix`, `sodium`, `sysvmsg`, `sysvsem`, `sysvshm`). El resto se instala con su paquete:
+
+    sudo apt update
+    sudo apt install php8.5-bcmath php8.5-curl php8.5-dba php8.5-enchant php8.5-gd php8.5-imagick php8.5-imap php8.5-intl php8.5-ldap php8.5-mbstring php8.5-mysql php8.5-odbc php8.5-pgsql php8.5-pspell php8.5-redis php8.5-soap php8.5-sqlite3 php8.5-tidy php8.5-xml php8.5-zip -y
+
+*Desde PHP 8.4, `imap` y `pspell` ya no forman parte de PHP y pasaron a PECL. Si `apt` dice que no encuentra `php8.5-imap` o `php8.5-pspell`, se instalan con `sudo pecl install imap` y `sudo pecl install pspell`.*
+
+Reiniciamos PHP-FPM y comprobamos las extensiones cargadas:
+
+    sudo systemctl restart php8.5-fpm
+    php-fpm8.5 -m
+
+En Plesk están **desactivadas** `snmp` y `xdebug`. `snmp` no se instala. `xdebug` se mantiene en el servidor de desarrollo porque es necesaria para depurar (apartado 7.4), pero no debe activarse nunca en explotación.
+
+#### 7.5.2. Tabla de extensiones de PHP-FPM
+
+| Extensión | Función | Paquete |
+|---|---|---|
+| `bcmath` | Operaciones matemáticas con números de precisión arbitraria (por ejemplo, cantidades de dinero). | `php8.5-bcmath` |
+| `curl` | Hacer peticiones HTTP a otros servidores desde PHP (APIs). | `php8.5-curl` |
+| `dba` | Acceso a bases de datos de tipo clave-valor (Berkeley DB). | `php8.5-dba` |
+| `dom` | Leer y crear documentos XML con DOM (`DOMDocument`, ejercicios 07 y 08 del Tema 4). | `php8.5-xml` |
+| `enchant` | Corrector ortográfico. | `php8.5-enchant` |
+| `fileinfo` | Detectar el tipo de un fichero por su contenido (útil al subir archivos). | `php8.5-common` |
+| `gd` | Crear y modificar imágenes (redimensionar, recortar, miniaturas). | `php8.5-gd` |
+| `imagick` | Tratamiento de imágenes avanzado con ImageMagick. | `php8.5-imagick` |
+| `imap` | Leer correo electrónico por IMAP y POP3. | `php8.5-imap` (o PECL) |
+| `intl` | Internacionalización: fechas, números y monedas según el idioma (`IntlDateFormatter`). | `php8.5-intl` |
+| `ldap` | Conexión con directorios LDAP (por ejemplo, Active Directory). | `php8.5-ldap` |
+| `mbstring` | Funciones para cadenas con caracteres multibyte (tildes, ñ) en UTF-8. | `php8.5-mbstring` |
+| `mysqli` | Conexión con MariaDB/MySQL con MySQLi (ejercicio 01 del Tema 4). | `php8.5-mysql` |
+| `mysqlnd` | Driver nativo de MySQL que usan `mysqli` y `pdo_mysql`. | `php8.5-mysql` |
+| `odbc` | Conexión con bases de datos por ODBC. | `php8.5-odbc` |
+| `pdo` | Capa de acceso a bases de datos PDO. | `php8.5-common` |
+| `pdo_mysql` | Driver PDO para MariaDB/MySQL (todos los proyectos con base de datos). | `php8.5-mysql` |
+| `pdo_odbc` | Driver PDO para ODBC. | `php8.5-odbc` |
+| `pdo_pgsql` | Driver PDO para PostgreSQL. | `php8.5-pgsql` |
+| `pdo_sqlite` | Driver PDO para SQLite. | `php8.5-sqlite3` |
+| `pgsql` | Conexión con PostgreSQL. | `php8.5-pgsql` |
+| `phar` | Ejecutar y crear ficheros `.phar` (como Composer o phpDocumentor). | `php8.5-common` |
+| `posix` | Funciones del sistema POSIX (usuarios, procesos). | `php8.5-common` |
+| `pspell` | Corrector ortográfico con Aspell. | `php8.5-pspell` (o PECL) |
+| `redis` | Conexión con Redis (caché y sesiones en memoria). | `php8.5-redis` |
+| `soap` | Servicios web SOAP. | `php8.5-soap` |
+| `sodium` | Cifrado moderno (libsodium). | `php8.5-common` |
+| `sqlite3` | Conexión con bases de datos SQLite. | `php8.5-sqlite3` |
+| `sysvmsg` | Colas de mensajes entre procesos (System V). | `php8.5-common` |
+| `sysvsem` | Semáforos entre procesos (System V). | `php8.5-common` |
+| `sysvshm` | Memoria compartida entre procesos (System V). | `php8.5-common` |
+| `tidy` | Limpiar y corregir HTML. | `php8.5-tidy` |
+| `xmlreader` | Leer XML de forma secuencial, sin cargarlo entero en memoria. | `php8.5-xml` |
+| `xmlwriter` | Escribir XML de forma secuencial. | `php8.5-xml` |
+| `xsl` | Transformaciones XSLT de documentos XML. | `php8.5-xml` |
+| `zip` | Crear y leer ficheros ZIP. | `php8.5-zip` |
 
 ---
 
