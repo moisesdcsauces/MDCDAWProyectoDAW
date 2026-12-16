@@ -66,6 +66,14 @@
     - [8.3. Asistente de Seguridad](#83-asistente-de-seguridad)
   - [9. phpMyAdmin](#9-phpmyadmin)
   - [10. Herramientas de Desarrollo (phpDocumentor)](#10-herramientas-de-desarrollo-phpdocumentor)
+  - [11. Node.js con Proxy Inverso de Apache2](#11-nodejs-con-proxy-inverso-de-apache2)
+    - [11.1. Instalación de Node.js](#111-instalación-de-nodejs)
+    - [11.2. Despliegue de la Aplicación](#112-despliegue-de-la-aplicación)
+    - [11.3. Modo de la Aplicación (NODE\_ENV) y Modo Watch](#113-modo-de-la-aplicación-node_env-y-modo-watch)
+    - [11.4. Registros DNS (tipo A)](#114-registros-dns-tipo-a)
+    - [11.5. Sitio Virtual con Proxy Inverso](#115-sitio-virtual-con-proxy-inverso)
+    - [11.6. Servicio systemd](#116-servicio-systemd)
+    - [11.7. Comprobaciones](#117-comprobaciones)
 
 ---
 
@@ -1040,6 +1048,270 @@ Configuramos el acceso en Apache creando un enlace simbólico:
 ---
 
 ## 10. Herramientas de Desarrollo (phpDocumentor)
+
+---
+
+## 11. Node.js con Proxy Inverso de Apache2
+
+La aplicación de Node.js escucha solo en `127.0.0.1:3000`, así que desde fuera no se puede llegar a ella. Apache2 recibe las peticiones por HTTPS y se las reenvía (**proxy inverso**). El cliente solo habla con Apache2 y nunca ve la dirección interna de Node.js.
+
+    Navegador ──HTTPS──> Apache2 (443) ──HTTP──> Node.js (127.0.0.1:3000)
+
+### 11.1. Instalación de Node.js
+
+Se instala la versión 26 desde el repositorio de NodeSource:
+
+    sudo apt update
+    sudo apt install -y curl ca-certificates
+    curl -fsSL https://deb.nodesource.com/setup_26.x -o nodesource_setup.sh
+    sudo -E bash nodesource_setup.sh
+    sudo apt install -y nodejs
+    node -v
+    npm -v
+
+![Repositorio de NodeSource](../images/node-repositorio-nodesource.png)
+
+![Instalación de nodejs](../images/node-instalacion.png)
+
+![Versiones de Node.js y npm](../images/node-versiones.png)
+
+### 11.2. Despliegue de la Aplicación
+
+Carpeta para las aplicaciones de Node.js, propiedad de `operadorweb`:
+
+    sudo mkdir -p /var/www/node
+    sudo chown operadorweb:www-data /var/www/node
+    sudo chmod 2775 /var/www/node
+
+![Creación de /var/www/node](../images/node-carpeta-var-www-node.png)
+
+Se sube la aplicación (por SFTP con `operadorweb`) a `/var/www/node/inventarioMinecraft` y se comprueba que responde **dentro** del servidor:
+
+    cd /var/www/node/inventarioMinecraft
+    node server.js
+    curl -i http://127.0.0.1:3000/inventario
+
+![Aplicación subida por SFTP](../images/node-carpeta-sftp.png)
+
+![Arranque manual de la aplicación](../images/node-arranque-manual.png)
+
+![Prueba con curl dentro del servidor](../images/node-curl-inventario.png)
+
+Debe devolver `HTTP/1.1 200 OK` con el JSON del inventario. Desde el cliente Windows, en cambio, el puerto 3000 **no** debe responder:
+
+    curl.exe -m 5 http://192.168.1.100:3000/
+
+`curl` hace peticiones HTTP desde la terminal y muestra la respuesta del servidor. Opciones útiles: `-i` (cabeceras y contenido), `-I` (solo cabeceras, petición `HEAD`), `-v` (petición y respuesta completas), `-m 5` (tiempo máximo), `-k` (aceptar un certificado autofirmado).
+
+### 11.3. Modo de la Aplicación (NODE_ENV) y Modo Watch
+
+La variable de entorno `NODE_ENV` indica el modo de la aplicación:
+
+| Modo | Uso |
+|---|---|
+| `development` | Mientras se programa: más mensajes en consola y reinicio automático. |
+| `production` | La aplicación real: sin mensajes de depuración. |
+| `test` | Pruebas automáticas. |
+| `staging` | Copia de producción para probar antes de publicar. |
+
+En `server.js`, después de los `import`, se leen el modo y el puerto con un valor por defecto:
+
+    const MODO = process.env.NODE_ENV ?? "development";
+    const PUERTO = process.env.PORT ?? 3000;
+
+![Constantes MODO y PUERTO en server.js](../images/node-constantes-modo-puerto.png)
+
+Las peticiones solo se muestran en consola en desarrollo:
+
+    if (MODO === "development") {
+      console.log(req.method + " " + req.url);
+    }
+
+Y el servidor escucha solo en el propio equipo:
+
+    servidor.listen(PUERTO, "127.0.0.1", () => {
+      console.log("Servidor en modo " + MODO + " funcionando en http://127.0.0.1:" + PUERTO + "/");
+    });
+
+![listen con MODO y PUERTO](../images/node-listen.png)
+
+Scripts en `package.json`:
+
+    "scripts": {
+      "start": "node server.js",
+      "dev": "node --watch server.js"
+    },
+
+![Scripts de package.json](../images/node-package-json-scripts.png)
+
+Modos de arranque (desde la carpeta de la aplicación, con `operadorweb`):
+
+    NODE_ENV=development npm run dev
+    NODE_ENV=production npm start
+
+![Arranque en modo development con watch](../images/node-npm-run-dev.png)
+
+- `node --watch` vigila `server.js` y los ficheros que importa, y reinicia la aplicación al guardarlos (`Restarting 'server.js'`). Si la aplicación falla, se queda esperando cambios (`Waiting for file changes before restarting...`). No vigila `inventario.json`, así que guardar el inventario no la reinicia.
+- `NODE_ENV=production` delante del comando crea la variable solo para esa ejecución. En PowerShell sería `$env:NODE_ENV = "production"; npm start`.
+- `node --check server.js` comprueba la sintaxis sin arrancar la aplicación.
+
+### 11.4. Registros DNS (tipo A)
+
+Los nombres `.local.ieslossauces.es` solo los resuelve el DNS del instituto. Para que el sitio funcione en casa y en clase, se crean dos registros en la zona pública `moisesadomcru.ieslossauces.es` de Plesk (**Configuración de DNS** > **Añadir registro**, no como subdominio, que se quedaría con la IP de Plesk):
+
+| Tipo | Nombre | IP | Uso |
+|---|---|---|---|
+| `A` | `casa-inventariominecraft` | `192.168.1.100` | MDC-USED en casa |
+| `A` | `clase-inventariominecraft` | `10.199.9.184` | MDC-USED en el aula |
+
+Se usan dos nombres distintos porque dos registros A con el mismo nombre se reparten al azar (*round robin*). Comprobación desde Windows:
+
+    nslookup casa-inventariominecraft.moisesadomcru.ieslossauces.es
+    nslookup clase-inventariominecraft.moisesadomcru.ieslossauces.es
+
+![Registro A de casa en Plesk](../images/node-dns-casa.png)
+
+![Registro A de clase en Plesk](../images/node-dns-clase.png)
+
+![Comprobación con nslookup](../images/node-nslookup.png)
+
+Estos registros publican en Internet IPs privadas de la red de casa y del aula. Desde fuera no son accesibles, pero revelan cómo está organizada cada red (A tener en cuenta).
+
+### 11.5. Sitio Virtual con Proxy Inverso
+
+Módulos necesarios:
+
+    sudo a2enmod proxy proxy_http headers rewrite ssl
+
+![Comprobación de módulos (falta headers)](../images/node-modulos-apache.png)
+
+![Módulo rewrite](../images/node-a2enmod-rewrite.png)
+
+Sitio virtual (sin `DocumentRoot`, Apache2 no sirve ficheros):
+
+    sudo nano /etc/apache2/sites-available/inventariominecraft.conf
+
+Contenido:
+
+    <VirtualHost *:80>
+        ServerName casa-inventariominecraft.moisesadomcru.ieslossauces.es
+        ServerAlias clase-inventariominecraft.moisesadomcru.ieslossauces.es
+
+        # Todo lo que llega por HTTP se redirige a HTTPS con el mismo nombre con el que se ha entrado
+        RewriteEngine On
+        RewriteRule ^(.*)$ https://%{HTTP_HOST}$1 [R=301,L]
+
+        ErrorLog ${APACHE_LOG_DIR}/inventariominecraft-error.log
+        CustomLog ${APACHE_LOG_DIR}/inventariominecraft-access.log combined
+    </VirtualHost>
+
+    <VirtualHost *:443>
+        ServerName casa-inventariominecraft.moisesadomcru.ieslossauces.es
+        ServerAlias clase-inventariominecraft.moisesadomcru.ieslossauces.es
+
+        SSLEngine on
+        SSLCertificateFile /etc/ssl/certs/apache-selfsigned.crt
+        SSLCertificateKeyFile /etc/ssl/private/apache-selfsigned.key
+
+        # Proxy inverso: Apache reenvía todas las peticiones a la app de Node
+        ProxyRequests Off
+        ProxyPreserveHost On
+        RequestHeader set X-Forwarded-Proto "https"
+        ProxyPass / http://127.0.0.1:3000/
+        ProxyPassReverse / http://127.0.0.1:3000/
+
+        ErrorLog ${APACHE_LOG_DIR}/inventariominecraft-ssl-error.log
+        CustomLog ${APACHE_LOG_DIR}/inventariominecraft-ssl-access.log combined
+    </VirtualHost>
+
+![Sitio virtual inventariominecraft.conf](../images/node-sitio-virtual-proxy.png)
+
+| Directiva | Función |
+|---|---|
+| `ProxyRequests Off` | Proxy **inverso**, no directo. Evita un *open proxy* que dejaría navegar por Internet a través del servidor. |
+| `ProxyPass` | Reenvía todas las peticiones del sitio a Node.js. |
+| `ProxyPassReverse` | Reescribe las redirecciones de Node.js para que el navegador nunca vea `127.0.0.1:3000`. |
+| `ProxyPreserveHost On` | Node.js recibe la cabecera `Host` original. |
+| `RequestHeader set X-Forwarded-Proto "https"` | Avisa a Node.js de que el cliente entró por HTTPS. Apache2 añade además `X-Forwarded-For` con la IP real del cliente. |
+| `RewriteRule ... %{HTTP_HOST}` | Redirige a HTTPS conservando el nombre (`casa-` o `clase-`). |
+
+Activar y comprobar:
+
+    sudo a2ensite inventariominecraft.conf
+    sudo apache2ctl configtest
+    sudo systemctl restart apache2
+    sudo apache2ctl -S | grep inventario
+
+![configtest y sitio en los puertos 80 y 443](../images/node-configtest-sitio.png)
+
+Si `configtest` da `Invalid command 'RequestHeader'`, falta el módulo `headers`.
+
+### 11.6. Servicio systemd
+
+Para que Node.js arranque con el servidor, se reinicie si falla y no dependa de una terminal abierta:
+
+    which node
+    sudo nano /etc/systemd/system/inventariominecraft.service
+
+Contenido:
+
+    [Unit]
+    Description=Inventario de Minecraft (Node.js detras del proxy inverso de Apache)
+    After=network.target
+
+    [Service]
+    Type=simple
+    User=operadorweb
+    Group=www-data
+    WorkingDirectory=/var/www/node/inventarioMinecraft
+    Environment=NODE_ENV=production
+    Environment=PORT=3000
+    ExecStart=/usr/bin/node server.js
+    Restart=on-failure
+
+    [Install]
+    WantedBy=multi-user.target
+
+![Fichero inventariominecraft.service](../images/node-servicio-systemd.png)
+
+- `User=operadorweb`: Node.js se ejecuta sin privilegios, no como `root`, y puede escribir `inventario.json`.
+- `Environment=NODE_ENV=production`: fija el modo, como el campo "Modo de la aplicación" de Plesk.
+- `Restart=on-failure`: si la aplicación se cae, `systemd` la vuelve a arrancar.
+- `WantedBy=multi-user.target`: arranca al encender el servidor.
+
+Activar y arrancar:
+
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now inventariominecraft
+    sudo systemctl status inventariominecraft --no-pager
+
+![Servicio activo en modo production](../images/node-systemctl-status.png)
+
+Debe mostrar `enabled` y `active (running)`. Sin `--no-pager`, la salida se abre en el paginador `less` (salir con `q`).
+
+| Comando | Uso |
+|---|---|
+| `sudo systemctl restart inventariominecraft` | Reiniciar tras cambiar el código. |
+| `sudo systemctl stop inventariominecraft` | Parar (por ejemplo, para trabajar con `npm run dev`). |
+| `sudo systemctl start inventariominecraft` | Arrancar. |
+| `sudo journalctl -u inventariominecraft -f` | Ver en directo los `console.log` de la aplicación. |
+
+El servicio y `npm run dev` usan el mismo puerto: si se arrancan a la vez, Node.js da `EADDRINUSE`. Para desarrollar: `stop` del servicio, `npm run dev` y, al terminar, `start`.
+
+### 11.7. Comprobaciones
+
+| Prueba | Resultado esperado |
+|---|---|
+| `http://casa-inventariominecraft.moisesadomcru.ieslossauces.es` | `301` a `https://` con el mismo nombre. |
+| `https://casa-inventariominecraft.moisesadomcru.ieslossauces.es/inventario` | `200`, con `Server: Apache` y el `Content-Type` puesto por `server.js`. |
+| `curl.exe -m 5 http://192.168.1.100:3000/` | Sin respuesta: Node.js no está expuesto. |
+| Cerrar todas las terminales o `sudo reboot` | La aplicación sigue funcionando gracias a `systemd`. |
+
+![Inventario a través del proxy inverso](../images/node-navegador-inventario.png)
+
+![Peticiones recibidas por Node.js desde Apache2](../images/node-peticiones-proxy.png)
+
+`curl -I` responde `404` porque envía una petición `HEAD` y la aplicación solo atiende `GET` y `POST`.
 
 ---
 
