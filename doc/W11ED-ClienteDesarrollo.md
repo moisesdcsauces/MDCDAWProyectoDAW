@@ -25,10 +25,14 @@
       - [5.5.5 Solución de problemas](#555-solución-de-problemas)
   - [6. Visual Studio Code](#6-visual-studio-code)
     - [6.1 Instalación y Extensiones.](#61-instalación-y-extensiones)
-    - [6.2 Cómo crear un Workspace.](#62-cómo-crear-un-workspace)
+    - [6.2 Creación y Configuración del Workspace](#62-creación-y-configuración-del-workspace)
     - [6.3 Conexión SFTP con máquina de desarrollo.](#63-conexión-sftp-con-máquina-de-desarrollo)
     - [6.4 Administración de la base de datos.](#64-administración-de-la-base-de-datos)
     - [6.5 Control de versiones (Git).](#65-control-de-versiones-git)
+    - [6.6 Aplicaciones Node.js (DWEC)](#66-aplicaciones-nodejs-dwec)
+      - [6.6.1 Scripts de npm](#661-scripts-de-npm)
+      - [6.6.2 Ejecutar y depurar (launch.json)](#662-ejecutar-y-depurar-launchjson)
+      - [6.6.3 Subir los cambios a MDC-USED (sftp.json)](#663-subir-los-cambios-a-mdc-used-sftpjson)
   - [Configuraciones Adicionales y Herramientas del IDE pendientes](#configuraciones-adicionales-y-herramientas-del-ide-pendientes)
 ---
 
@@ -410,7 +414,128 @@ Si quieres traer un proyecto existente:
 * **Pull / Push específicos:** Puedes acceder a las opciones de Push, Pull y Fetch haciendo clic en el menú de los tres puntitos `...` en la parte superior derecha del panel de Git.
 * **Gestión de Ramas (Branches):** En la esquina inferior izquierda de la ventana de VS Code verás el nombre de tu rama actual (ej. `main` o `master`). Si haces clic en él, podrás crear nuevas ramas o cambiarte a otra existente fácilmente.
 
+### 6.6 Aplicaciones Node.js (DWEC)
+
+Preparación de VS Code para trabajar con una aplicación de Node.js. Ejemplo: la Entrega 2 de DWEC (inventario de Minecraft), que se ejecuta en MDC-USED detrás del proxy inverso de Apache2 (ver la sección 11 de `USED-ServidorWeb.md`).
+
+**Requisitos:**
+* **Node.js** instalado en Windows (incluye `npm`). Se comprueba en la terminal de VS Code:
+  ```powershell
+  node -v
+  npm -v
+  ```
+* No hace falta ninguna extensión para ejecutar y depurar Node.js: el depurador viene integrado en VS Code. Se usan las que ya están instaladas: **SFTP** (Natizyskunk), **ESLint**, **Prettier** y **Thunder Client** (para probar las rutas, como `GET /inventario`).
+
+**Workspace:** se abre la carpeta de la aplicación (**File > Open Folder...**), la que contiene `package.json`. Dentro se crea la carpeta `.vscode/` con tres archivos. `.vscode/` está en el `.gitignore` del repositorio, así que no se sube a GitHub.
+
+#### 6.6.1 Scripts de npm
+
+En `package.json` se definen los modos de arranque:
+```json
+"scripts": {
+  "start": "node server.js",
+  "dev": "node --watch server.js"
+},
+```
+* `npm run dev`: modo **watch**, reinicia la aplicación cada vez que se guarda `server.js` o un fichero que importe.
+* `npm start`: arranque normal, para producción.
+
+Con `"npm.enableScriptExplorer": true` en `.vscode/settings.json` aparece la vista **NPM Scripts** en el Explorador, desde la que se lanzan con el botón ▶:
+```json
+{
+  "npm.enableScriptExplorer": true,
+  "editor.formatOnSave": true,
+  "editor.defaultFormatter": "esbenp.prettier-vscode"
+}
+```
+
+#### 6.6.2 Ejecutar y depurar (launch.json)
+
+En `.vscode/launch.json` se definen tres configuraciones, cada una con su `NODE_ENV`. Aparecen en la pestaña **Ejecutar y depurar** (`Ctrl+Shift+D`) y se lanzan con **F5**:
+```json
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Desarrollo (depurar server.js)",
+            "type": "node",
+            "request": "launch",
+            "program": "${workspaceFolder}/server.js",
+            "env": { "NODE_ENV": "development", "PORT": "3000" },
+            "console": "integratedTerminal",
+            "skipFiles": ["<node_internals>/**"]
+        },
+        {
+            "name": "Desarrollo con watch (npm run dev)",
+            "type": "node",
+            "request": "launch",
+            "runtimeExecutable": "npm",
+            "runtimeArgs": ["run", "dev"],
+            "env": { "NODE_ENV": "development", "PORT": "3000" },
+            "console": "integratedTerminal",
+            "skipFiles": ["<node_internals>/**"]
+        },
+        {
+            "name": "Produccion (npm start)",
+            "type": "node",
+            "request": "launch",
+            "runtimeExecutable": "npm",
+            "runtimeArgs": ["start"],
+            "env": { "NODE_ENV": "production", "PORT": "3000" },
+            "console": "integratedTerminal",
+            "skipFiles": ["<node_internals>/**"]
+        }
+    ]
+}
+```
+* `env`: variables de entorno con las que arranca la aplicación. Es la forma de elegir el modo en Windows sin escribir `$env:NODE_ENV = "development"` en la terminal.
+* `skipFiles`: el depurador no entra en el código interno de Node.js.
+* `console: integratedTerminal`: la salida de `console.log` aparece en la terminal de VS Code.
+
+**Depurar:** se pone un **punto de ruptura** haciendo clic a la izquierda del número de línea (por ejemplo, dentro de `http.createServer`), se lanza **Desarrollo (depurar server.js)** y se abre `http://127.0.0.1:3000/` en el navegador. La ejecución se para en esa línea y se pueden ver las variables (`req.method`, `req.url`, `ruta`...) y avanzar paso a paso con **F10** (pasar por encima) y **F11** (entrar).
+
+Al arrancar, la terminal muestra el modo:
+```
+Servidor en modo development funcionando en http://127.0.0.1:3000/
+GET /
+GET /inventario
+```
+En `production` no aparecen las peticiones.
+
+#### 6.6.3 Subir los cambios a MDC-USED (sftp.json)
+
+`.vscode/sftp.json` sube cada fichero al guardarlo a la carpeta de la aplicación en el servidor. Tiene dos perfiles, uno para casa y otro para clase:
+```json
+{
+    "name": "MDC-USED (operadorweb)",
+    "protocol": "sftp",
+    "port": 22,
+    "username": "operadorweb",
+    "remotePath": "/var/www/node/inventarioMinecraft",
+    "uploadOnSave": true,
+    "useTempFile": false,
+    "openSsh": false,
+    "ignore": [".vscode", ".git", ".gitignore", "node_modules"],
+    "profiles": {
+        "casa": { "host": "192.168.1.100" },
+        "clase": { "host": "10.199.9.184" }
+    },
+    "defaultProfile": "casa"
+}
+```
+* Para cambiar de perfil: `Ctrl+Shift+P` > **SFTP: Set Profile** > `casa` o `clase`.
+* Sin `password`, la extensión la pide al conectar.
+* `node_modules` no se sube: en el servidor se instala con `npm install`.
+
+En el servidor la aplicación funciona como servicio de `systemd` en modo `production`, sin watch. Después de subir cambios hay que reiniciarla:
+```bash
+sudo systemctl restart inventariominecraft
+```
+Para trabajar en el servidor con reinicio automático se para el servicio y se arranca con `npm run dev` (ver 11.3 y 11.6 de `USED-ServidorWeb.md`).
+
+**Flujo de trabajo:** se programa y se depura en local con **F5** → al guardar se sube a MDC-USED por SFTP → se reinicia el servicio y se prueba en `https://casa-inventariominecraft.moisesadomcru.ieslossauces.es`.
+
 ## Configuraciones Adicionales y Herramientas del IDE pendientes
-* Depuración en Visual Studio Code (la de NetBeans está en el apartado 5.5).
+* Depuración de PHP en Visual Studio Code (la de NetBeans está en el apartado 5.5; la de Node.js, en el 6.6.2).
 * Prueba (Configuración de la ejecución para probar el desarrollo).
 * PHP Doc.
